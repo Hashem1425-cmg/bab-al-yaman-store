@@ -1,174 +1,301 @@
-'use client';
+"use client";
 
-import { useEffect, useState } from 'react';
-import Link from 'next/link';
-import CommissionsPanel from '@/components/CommissionsPanel';
-import {
-  buildStoreReferralUrl,
-  copyTextToClipboard,
-  getOwnMarketerCode,
-  normalizeRefCode,
-  setOwnMarketerCode,
-} from '@/lib/referral';
+import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import CommissionsPanel from "@/components/CommissionsPanel";
+import { captureVisitorReferralFromUrl } from "@/lib/referral";
 
-export default function MarketerDashboardPage() {
-  const [inputCode, setInputCode] = useState('');
-  const [activeCode, setActiveCode] = useState('');
-  const [copiedType, setCopiedType] = useState<'store' | 'dash' | null>(null);
-  const [origin, setOrigin] = useState('');
+interface MarketerProfile {
+  name: string;
+  phone: string;
+  email: string;
+  code: string;
+  registeredAt: string;
+}
+
+const STORAGE_CODE_KEY = "bab_alyaman_marketer_code";
+const STORAGE_PROFILE_KEY = "bab_alyaman_marketer_profile";
+
+function buildCodeFromName(name: string): string {
+  const ascii = name
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "")
+    .slice(0, 6);
+  const suffix = Math.floor(100 + Math.random() * 900);
+  return (ascii || "MKT") + suffix;
+}
+
+export default function MarketerPage() {
+  const [name, setName] = useState<string>("");
+  const [phone, setPhone] = useState<string>("");
+  const [email, setEmail] = useState<string>("");
+  const [password, setPassword] = useState<string>("");
+  const [confirmPassword, setConfirmPassword] = useState<string>("");
+
+  const [referralCode, setReferralCode] = useState<string>("");
+  const [savedProfile, setSavedProfile] = useState<MarketerProfile | null>(null);
+  const [origin, setOrigin] = useState<string>("");
+  const [copied, setCopied] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string>("");
+  const [successMessage, setSuccessMessage] = useState<string>("");
 
   useEffect(() => {
+    captureVisitorReferralFromUrl();
     setOrigin(window.location.origin);
+
     const params = new URLSearchParams(window.location.search);
-    const fromUrl = normalizeRefCode(params.get('code') || params.get('ref') || '');
-    const saved = fromUrl || getOwnMarketerCode();
-    if (saved) {
-      setOwnMarketerCode(saved);
-      setInputCode(saved);
-      setActiveCode(saved);
+    const urlCode = (params.get("code") || "").trim().toUpperCase();
+
+    try {
+      const rawProfile = localStorage.getItem(STORAGE_PROFILE_KEY);
+      if (rawProfile) {
+        const parsed = JSON.parse(rawProfile) as MarketerProfile;
+        setSavedProfile(parsed);
+        setName(parsed.name || "");
+        setPhone(parsed.phone || "");
+        setEmail(parsed.email || "");
+      }
+    } catch {
+      // ignore
+    }
+
+    const storedCode = (localStorage.getItem(STORAGE_CODE_KEY) || "").trim().toUpperCase();
+    const activeCode = urlCode || storedCode;
+    if (activeCode) {
+      setReferralCode(activeCode);
+      localStorage.setItem(STORAGE_CODE_KEY, activeCode);
     }
   }, []);
 
-  const handleSaveCode = (e: React.FormEvent) => {
+  const handleJoinMarketer = (e: React.FormEvent) => {
     e.preventDefault();
-    const saved = setOwnMarketerCode(inputCode);
-    setInputCode(saved);
-    setActiveCode(saved);
-    if (saved && typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-      url.searchParams.set('code', saved);
-      window.history.replaceState({}, '', url.toString());
+    setErrorMessage("");
+    setSuccessMessage("");
+
+    const trimmedName = name.trim();
+    const trimmedPhone = phone.trim();
+    const trimmedEmail = email.trim();
+
+    if (!trimmedName) {
+      setErrorMessage("يرجى إدخال الاسم.");
+      return;
+    }
+    if (!trimmedPhone) {
+      setErrorMessage("يرجى إدخال رقم الهاتف.");
+      return;
+    }
+    if (!trimmedEmail || !trimmedEmail.includes("@")) {
+      setErrorMessage("يرجى إدخال بريد إلكتروني صحيح.");
+      return;
+    }
+    if (password.length < 4) {
+      setErrorMessage("يرجى إدخال كلمة سر لا تقل عن 4 أحرف.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      setErrorMessage("كلمة السر وتأكيد كلمة السر غير متطابقين.");
+      return;
+    }
+
+    const generatedCode = referralCode.trim().toUpperCase() || buildCodeFromName(trimmedName);
+    const profile: MarketerProfile = {
+      name: trimmedName,
+      phone: trimmedPhone,
+      email: trimmedEmail,
+      code: generatedCode,
+      registeredAt: new Date().toISOString(),
+    };
+
+    try {
+      localStorage.setItem(STORAGE_CODE_KEY, generatedCode);
+      localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify(profile));
+    } catch {
+      // ignore
+    }
+
+    setReferralCode(generatedCode);
+    setSavedProfile(profile);
+    setPassword("");
+    setConfirmPassword("");
+    setSuccessMessage("تم تسجيل حساب المسوّق بالعمولة وتفعيل رمز الإحالة: " + generatedCode);
+  };
+
+  const shareLink = useMemo(() => {
+    if (!referralCode) return "";
+    const base = origin || (typeof window !== "undefined" ? window.location.origin : "");
+    return `${base}/?ref=${encodeURIComponent(referralCode)}`;
+  }, [origin, referralCode]);
+
+  const handleCopyLink = async () => {
+    if (!shareLink) return;
+    try {
+      await navigator.clipboard.writeText(shareLink);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setErrorMessage("تعذر النسخ تلقائياً؛ انسخ الرابط يدوياً.");
     }
   };
 
-  const storeReferralLink = activeCode ? buildStoreReferralUrl(activeCode) : '';
-  const dashboardDirectLink = activeCode ? `${origin}/marketer?code=${encodeURIComponent(activeCode)}` : '';
-
-  const handleCopy = async (text: string, type: 'store' | 'dash') => {
-    if (!text) return;
-    const ok = await copyTextToClipboard(text);
-    if (ok) {
-      setCopiedType(type);
-      setTimeout(() => setCopiedType(null), 1800);
-    }
-  };
-
-  const whatsappShareHref = storeReferralLink
-    ? `https://wa.me/?text=${encodeURIComponent(`تسوّق أفضل المنتجات من سوق باب اليمن الإلكتروني عبر رابطي الخاص: ${storeReferralLink}`)}`
-    : '#';
+  const whatsappUrl = shareLink
+    ? `https://wa.me/?text=${encodeURIComponent("تسوق من سوق باب اليمن عبر رابط الإحالة الخاص بي: " + shareLink)}`
+    : "#";
 
   return (
-    <main dir="rtl" className="min-h-screen bg-[#f4f4f6] pb-16 text-gray-900">
-      <div className="mx-auto max-w-5xl space-y-5 px-4 pt-4">
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white p-4 shadow-xs">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500 text-base font-black text-white">
-              %
-            </span>
-            <div>
-              <h1 className="text-lg font-extrabold text-gray-900 sm:text-xl">
-                لوحة المسوّق بالعمولة — سوق باب اليمن
-              </h1>
-              <p className="text-xs text-gray-500">
-                اربح عمولة 5% على كل طلب يتم عبر رابط إحالتك العام أو روابط المنتجات
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Link
-              href="/"
-              className="rounded-full border border-gray-300 bg-gray-50 px-3.5 py-1.5 text-xs font-bold text-gray-800 hover:bg-gray-100"
-            >
-              تصفّح المنتجات للتسويق
-            </Link>
-            <Link
-              href="/vendor"
-              className="rounded-full border border-gray-300 bg-white px-3.5 py-1.5 text-xs font-bold text-gray-700 hover:bg-gray-50"
-            >
-              لوحة التاجر
-            </Link>
-          </div>
-        </header>
-
-        <section className="space-y-4 rounded-2xl border border-gray-200 bg-white p-4 shadow-xs">
+    <div dir="rtl" className="min-h-screen bg-slate-50 text-slate-900 p-4 sm:p-6">
+      <div className="max-w-4xl mx-auto space-y-6">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-extrabold text-gray-900">1. رمز الإحالة المستقل الخاص بك</h2>
-            <p className="mt-0.5 text-xs text-gray-500">
-              أدخل رمزك التسويقي (أحرف إنجليزية وأرقام مثل: ALI2026) لتفعيل رابطك وزر «سوّق للمنتج» في جميع البطاقات.
-            </p>
+            <h1 className="text-xl font-bold text-slate-900">الانضمام كمسوّق بالعمولة ولوحة الأرباح</h1>
+            <p className="text-sm text-slate-500">سجّل بياناتك، واحصل على رابط إحالة تلقائي، وتابع عمولاتك</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Link href="/" className="px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold hover:bg-slate-100">
+              المتجر
+            </Link>
+            <Link href="/vendor" className="px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold hover:bg-slate-100">
+              الانضمام كتاجر
+            </Link>
+          </div>
+        </div>
+
+        {errorMessage && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-800">
+            {errorMessage}
+          </div>
+        )}
+
+        {successMessage && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
+            {successMessage}
+          </div>
+        )}
+
+        <form onSubmit={handleJoinMarketer} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+          <h2 className="text-base font-bold text-slate-900">نموذج الانضمام كمسوّق بالعمولة</h2>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">الاسم *</label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="الاسم الكامل للمسوّق"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">رقم الهاتف *</label>
+              <input
+                type="tel"
+                required
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="مثال: 7770001425"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">البريد الإلكتروني *</label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="example@domain.com"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">رمز الإحالة (اختياري - يُولّد تلقائياً)</label>
+              <input
+                type="text"
+                value={referralCode}
+                onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                placeholder="مثال: HASHEM5"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">كلمة السر *</label>
+              <input
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="أدخل كلمة السر"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">تأكيد كلمة السر *</label>
+              <input
+                type="password"
+                required
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="أعد إدخال كلمة السر"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
+              />
+            </div>
           </div>
 
-          <form onSubmit={handleSaveCode} className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              dir="ltr"
-              value={inputCode}
-              onChange={(e) => setInputCode(e.target.value)}
-              placeholder="مثال: HASHEM5"
-              className="w-full max-w-xs rounded-xl border border-gray-300 bg-gray-50 px-3.5 py-2 text-sm font-bold uppercase tracking-wider text-gray-900 focus:border-amber-500 focus:bg-white focus:outline-hidden"
-            />
-            <button
-              type="submit"
-              className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-extrabold text-white transition hover:bg-amber-600"
-            >
-              حفظ وتفعيل الرمز
-            </button>
-          </form>
+          <button
+            type="submit"
+            className="px-5 py-2.5 rounded-xl bg-amber-600 text-white text-sm font-bold hover:bg-amber-700"
+          >
+            إتمام الانضمام كمسوّق
+          </button>
+        </form>
 
-          {activeCode && (
-            <div className="grid gap-3 pt-2 md:grid-cols-2">
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
-                <p className="text-xs font-extrabold text-emerald-900">رابط إحالتك العام للمتجر</p>
-                <p dir="ltr" className="mt-1 truncate rounded-lg bg-white px-2.5 py-1.5 text-xs font-mono text-gray-800 border border-emerald-200">
-                  {storeReferralLink}
-                </p>
-                <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(storeReferralLink, 'store')}
-                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
-                  >
-                    {copiedType === 'store' ? '✓ تم نسخ الرابط' : 'نسخ رابط الإحالة'}
-                  </button>
-                  <a
-                    href={whatsappShareHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="rounded-lg bg-[#25D366] px-3 py-1.5 text-xs font-bold text-white hover:opacity-95"
-                  >
-                    مشاركة واتساب
-                  </a>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
-                <p className="text-xs font-extrabold text-amber-900">رابط لوحة تحكمك المباشر (احفظه لديك)</p>
-                <p dir="ltr" className="mt-1 truncate rounded-lg bg-white px-2.5 py-1.5 text-xs font-mono text-gray-800 border border-amber-200">
-                  {dashboardDirectLink}
-                </p>
-                <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(dashboardDirectLink, 'dash')}
-                    className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
-                  >
-                    {copiedType === 'dash' ? '✓ تم نسخ رابط اللوحة' : 'نسخ رابط لوحتي'}
-                  </button>
-                  <Link
-                    href="/"
-                    className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
-                  >
-                    الذهاب لنسخ روابط المنتجات ←
-                  </Link>
-                </div>
-              </div>
+        {referralCode && (
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-slate-900">
+                رابط الإحالة الخاص بك ({savedProfile?.name || referralCode})
+              </h2>
+              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">
+                الرمز: {referralCode}
+              </span>
             </div>
-          )}
-        </section>
 
-        <CommissionsPanel role="marketer" initialReferralCode={activeCode || undefined} />
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                readOnly
+                value={shareLink}
+                className="flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs font-mono"
+              />
+              <button
+                type="button"
+                onClick={handleCopyLink}
+                className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800"
+              >
+                {copied ? "✓ تم النسخ" : "نسخ الرابط"}
+              </button>
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold text-center hover:bg-emerald-700"
+              >
+                مشاركة واتساب
+              </a>
+            </div>
+          </div>
+        )}
+
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <CommissionsPanel role="marketer" referralCode={referralCode || undefined} />
+        </div>
       </div>
-    </main>
+    </div>
   );
 }

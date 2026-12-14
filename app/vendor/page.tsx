@@ -1,895 +1,460 @@
-'use client';
+"use client";
 
-import { getVendorPendingCommission, type CommissionOrderLike } from '@/lib/commissions';
-const SUBSCRIPTION_TIERS = [
-  { id: "starter", name_ar: "باقة الانطلاقة", price_yer: 5000, duration_days: 30, max_products: 20 },
-  { id: "business", name_ar: "باقة الأعمال", price_yer: 25000, duration_days: 180, max_products: 100 },
-  { id: "vip", name_ar: "باقة كبار التجار", price_yer: 50000, duration_days: 365, max_products: null },
-] as const;
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import { supabase } from "@/lib/supabase";
 
-import { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
-import { supabase } from '@/lib/supabase';
-import { processStudioImage } from '@/lib/product-image';
-import CommissionsPanel from '@/components/CommissionsPanel';
-
-interface StoreRow {
+interface StoreRecord {
   id: string;
   store_name: string;
-  slug: string;
-  city: string | null;
+  owner_name?: string | null;
+  phone?: string | null;
+  logo_url?: string | null;
+  slug?: string | null;
+  city?: string | null;
+  plan_id?: string | null;
+  subscription_status?: string | null;
+  subscription_expires_at?: string | null;
 }
 
-interface ProductRow {
-  id: string;
-  store_id: string;
-  title: string;
-  category: string | null;
-  base_price: number;
-  discount_price: number | null;
-  stock_qty: number;
-  image_url: string | null;
-  is_active: boolean;
-}
-
-interface OrderItemRow {
-  id: string;
-  order_id: string;
-  store_id: string | null;
-  title_snapshot: string;
-  unit_price: number;
-  quantity: number;
-}
-
-interface OrderRow {
-  id: string;
-  customer_name: string;
-  customer_phone: string;
-  customer_address: string;
-  total_amount: number;
-  status: string;
-  created_at: string;
-  items: OrderItemRow[];
-}
-
-const SUGGESTED_CATEGORIES = [
-  'عسل ومنتجات نحل',
-  'إلكترونيات وإكسسوارات',
-  'أزياء وموضة',
-  'مستلزمات المنزل',
-  'عناية وجمال',
-  'عام',
+const SUBSCRIPTION_TIERS = [
+  { id: "starter", name: "باقة الانطلاقة", duration_days: 30, label: "15,000 ر.ي / شهر" },
+  { id: "business", name: "باقة الأعمال", duration_days: 180, label: "60,000 ر.ي / 6 أشهر" },
+  { id: "enterprise", name: "باقة كبار التجار", duration_days: 365, label: "120,000 ر.ي / سنة" },
 ];
 
-const ORDER_STATUSES: { value: string; label: string; badgeClass: string }[] = [
-  { value: 'pending', label: 'قيد الانتظار', badgeClass: 'bg-amber-100 text-amber-900' },
-  { value: 'processing', label: 'قيد التجهيز', badgeClass: 'bg-blue-100 text-blue-900' },
-  { value: 'delivered', label: 'تم التوصيل', badgeClass: 'bg-emerald-100 text-emerald-900' },
-  { value: 'cancelled', label: 'ملغي', badgeClass: 'bg-rose-100 text-rose-900' },
-];
+const LOCAL_STORES_KEY = "bab_alyaman_local_stores_v1";
 
-function getStatusMeta(status: string) {
-  return (
-    ORDER_STATUSES.find((s) => s.value === status) || {
-      value: status,
-      label: status || 'قيد الانتظار',
-      badgeClass: 'bg-gray-100 text-gray-800',
-    }
-  );
-}
-
-function buildSlug(name: string) {
-  const base = name
-    .trim()
+function buildSlug(name: string): string {
+  const clean = name
     .toLowerCase()
-    .replace(/[^a-z0-9\u0600-\u06ff]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return `${base || 'store'}-${Date.now().toString(36)}`;
+    .trim()
+    .replace(/[^a-z0-9\u0600-\u06ff]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `${clean || "store"}-${Date.now().toString(36).slice(-4)}`;
 }
 
-function formatYemenWhatsAppPhone(rawPhone: string) {
-  const digits = rawPhone.replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.startsWith('00967')) return digits.slice(2);
-  if (digits.startsWith('967')) return digits;
-  if (digits.startsWith('0')) return `967${digits.slice(1)}`;
-  return `967${digits}`;
+function readLocalStores(): StoreRecord[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_STORES_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
 }
 
-function buildVendorCustomerWhatsAppUrl(order: OrderRow, storeName: string, subtotal: number) {
-  const phone = formatYemenWhatsAppPhone(order.customer_phone);
-  const statusLabel = getStatusMeta(order.status).label;
-  const lines = [
-    `مرحباً *${order.customer_name}*، معك *${storeName}* عبر سوق باب اليمن الإلكتروني.`,
-    `بخصوص طلبك رقم: ${order.id}`,
-    `حالة الطلب الحالية: *${statusLabel}*`,
-    `المنتجات: ${order.items.map((i) => `${i.title_snapshot} (×${i.quantity})`).join('، ')}`,
-    `المبلغ: *${(subtotal || Number(order.total_amount)).toLocaleString('en-US')} ر.ي*`,
-    `عنوان التوصيل: ${order.customer_address}`,
-  ];
-  const encoded = encodeURIComponent(lines.join('\n'));
-  return phone ? `https://wa.me/${phone}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+function writeLocalStores(stores: StoreRecord[]): void {
+  try {
+    localStorage.setItem(LOCAL_STORES_KEY, JSON.stringify(stores));
+  } catch {
+    // ignore
+  }
 }
 
-export default function VendorDashboardPage() {
-  const [stores, setStores] = useState<StoreRow[]>([]);
-  const [selectedStoreId, setSelectedStoreId] = useState('');
-  const [products, setProducts] = useState<ProductRow[]>([]);
-  const [orders, setOrders] = useState<OrderRow[]>([]);
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+export default function VendorPage() {
+  const [stores, setStores] = useState<StoreRecord[]>([]);
+  const [selectedStoreId, setSelectedStoreId] = useState<string>("");
+  const [showCreateForm, setShowCreateForm] = useState<boolean>(true);
 
-  const [showNewStoreForm, setShowNewStoreForm] = useState(false);
-  const [newStoreName, setNewStoreName] = useState('');
-  const [newStoreCity, setNewStoreCity] = useState('صنعاء');
-  const [creatingStore, setCreatingStore] = useState(false);
+  const [storeName, setStoreName] = useState<string>("");
+  const [ownerName, setOwnerName] = useState<string>("");
+  const [phone, setPhone] = useState<string>("");
+  const [password, setPassword] = useState<string>("");
+  const [confirmPassword, setConfirmPassword] = useState<string>("");
+  const [logoPreview, setLogoPreview] = useState<string>("");
+  const [city, setCity] = useState<string>("صنعاء");
 
-  const [title, setTitle] = useState('');
-  const [category, setCategory] = useState('عسل ومنتجات نحل');
-  const [basePrice, setBasePrice] = useState('');
-  const [discountPrice, setDiscountPrice] = useState('');
-  const [stockQty, setStockQty] = useState('15');
-  const [imageUrl, setImageUrl] = useState('');
-  const [isActive, setIsActive] = useState(true);
-
-  const [uploadingImage, setUploadingImage] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [selectedPlanId, setSelectedPlanId] = useState<string>("starter");
-  const [updatingPlan, setUpdatingPlan] = useState(false);
-  const [message, setMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-
-  const activeStore = useMemo(() => {
-    return stores.find((s) => s.id === selectedStoreId) || null;
-  }, [stores, selectedStoreId]);
-
-  const activePlan = useMemo(() => {
-    const pid = (activeStore as { plan_id?: string | null } | null)?.plan_id || "starter";
-    return SUBSCRIPTION_TIERS.find((t) => t.id === pid) || SUBSCRIPTION_TIERS[0];
-  }, [activeStore]);
-  const vendorCommissionSummary = useMemo(() => {
-    const storeOrders = (typeof orders !== "undefined" ? orders : []) as CommissionOrderLike[];
-    const filtered = selectedStoreId
-      ? storeOrders.filter((o) => !o.store_id || o.store_id === selectedStoreId)
-      : storeOrders;
-    return getVendorPendingCommission(filtered);
-  }, [orders, selectedStoreId]);
-  const isProductLimitReached =
-    typeof activePlan.max_products === "number" && products.length >= activePlan.max_products;
-
-  const activeStoreName = activeStore?.store_name || 'متجر باب اليمن';
-
-  const parsedBase = Number(basePrice) || 0;
-  const parsedDiscount = discountPrice ? Number(discountPrice) : null;
-  const hasValidDiscount =
-    parsedDiscount !== null && parsedDiscount > 0 && parsedBase > 0 && parsedDiscount < parsedBase;
-  const effectivePreviewPrice = hasValidDiscount ? parsedDiscount : parsedBase;
-  const discountPercentage = hasValidDiscount
-    ? Math.round(((parsedBase - parsedDiscount) / parsedBase) * 100)
-    : null;
-
-  const refreshStores = async (preferredId?: string) => {
-    const { data } = await supabase
-      .from('stores')
-      .select('id, store_name, slug, city, plan_id, subscription_status, subscription_expires_at')
-      .order('created_at', { ascending: true });
-    const list = (data as StoreRow[] | null) ?? [];
-    setStores(list);
-    if (preferredId && list.some((s) => s.id === preferredId)) {
-      setSelectedStoreId(preferredId);
-    } else if (list.length > 0 && !selectedStoreId) {
-      setSelectedStoreId(list[0].id);
-    }
-  };
-
-  const refreshProducts = async (storeId: string) => {
-    const { data } = await supabase
-      .from('products')
-      .select('id, store_id, title, category, base_price, discount_price, stock_qty, image_url, is_active')
-      .eq('store_id', storeId)
-      .order('created_at', { ascending: false });
-    setProducts((data as ProductRow[] | null) ?? []);
-  };
-
-  const refreshOrdersForStore = async (storeId: string) => {
-    const { data: itemsData } = await supabase
-      .from('order_items')
-      .select('id, order_id, store_id, title_snapshot, unit_price, quantity')
-      .eq('store_id', storeId);
-
-    const storeItems = (itemsData as OrderItemRow[] | null) ?? [];
-    if (storeItems.length === 0) {
-      setOrders([]);
-      return;
-    }
-
-    const orderIds = Array.from(new Set(storeItems.map((i) => i.order_id)));
-    const { data: ordersData } = await supabase
-      .from('orders')
-      .select('id, store_id, customer_name, customer_phone, customer_address, total_amount, status, created_at, referral_code, marketing_commission, commission_status')
-      .in('id', orderIds)
-      .order('created_at', { ascending: false });
-
-    const rawOrders = (ordersData as Omit<OrderRow, 'items'>[] | null) ?? [];
-    const grouped: OrderRow[] = rawOrders.map((ord) => ({
-      ...ord,
-      items: storeItems.filter((it) => it.order_id === ord.id),
-    }));
-
-    setOrders(grouped);
-  };
+  const [creatingStore, setCreatingStore] = useState<boolean>(false);
+  const [updatingPlan, setUpdatingPlan] = useState<boolean>(false);
+  const [statusMessage, setStatusMessage] = useState<string>("");
+  const [errorMessage, setErrorMessage] = useState<string>("");
 
   useEffect(() => {
     let cancelled = false;
+    const localList = readLocalStores();
+    if (localList.length > 0) {
+      setStores(localList);
+      setSelectedStoreId((prev) => prev || localList[0].id);
+    }
+
     (async () => {
-      const { data } = await supabase
-        .from('stores')
-        .select('id, store_name, slug, city')
-        .order('created_at', { ascending: true });
-      if (cancelled) return;
-      const list = (data as StoreRow[] | null) ?? [];
-      setStores(list);
-      if (list.length > 0) {
-        setSelectedStoreId((prev) => prev || list[0].id);
+      try {
+        const { data, error } = await supabase
+          .from("stores")
+          .select("id, store_name, owner_name, phone, logo_url, slug, city, plan_id, subscription_status, subscription_expires_at")
+          .order("created_at", { ascending: true });
+
+        if (cancelled) return;
+        if (!error && Array.isArray(data) && data.length > 0) {
+          setStores(data as StoreRecord[]);
+          setSelectedStoreId((prev) => prev || (data[0] as StoreRecord).id);
+        }
+      } catch {
+        // fallback to local list
       }
     })();
+
     return () => {
       cancelled = true;
     };
   }, []);
 
-  useEffect(() => {
-    if (!selectedStoreId) return;
-    let cancelled = false;
-    (async () => {
-      const { data: prodData } = await supabase
-        .from('products')
-        .select('id, store_id, title, category, base_price, discount_price, stock_qty, image_url, is_active')
-        .eq('store_id', selectedStoreId)
-        .order('created_at', { ascending: false });
-      if (!cancelled) {
-        setProducts((prodData as ProductRow[] | null) ?? []);
+  const handleLogoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setErrorMessage("يرجى اختيار ملف صورة صالح لشعار المتجر.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setLogoPreview(reader.result);
+        setErrorMessage("");
       }
-
-      const { data: itemsData } = await supabase
-        .from('order_items')
-        .select('id, order_id, store_id, title_snapshot, unit_price, quantity')
-        .eq('store_id', selectedStoreId);
-      if (cancelled) return;
-
-      const storeItems = (itemsData as OrderItemRow[] | null) ?? [];
-      if (storeItems.length === 0) {
-        setOrders([]);
-        return;
-      }
-
-      const orderIds = Array.from(new Set(storeItems.map((i) => i.order_id)));
-      const { data: ordersData } = await supabase
-        .from('orders')
-        .select('id, store_id, customer_name, customer_phone, customer_address, total_amount, status, created_at, referral_code, marketing_commission, commission_status')
-        .in('id', orderIds)
-        .order('created_at', { ascending: false });
-      if (cancelled) return;
-
-      const rawOrders = (ordersData as Omit<OrderRow, 'items'>[] | null) ?? [];
-      const grouped: OrderRow[] = rawOrders.map((ord) => ({
-        ...ord,
-        items: storeItems.filter((it) => it.order_id === ord.id),
-      }));
-      setOrders(grouped);
-    })();
-    return () => {
-      cancelled = true;
     };
-  }, [selectedStoreId]);
+    reader.readAsDataURL(file);
+  };
 
   const handleCreateStore = async (e: React.FormEvent) => {
     e.preventDefault();
-    setMessage(null);
-    if (!newStoreName.trim()) {
-      setMessage({ type: 'err', text: 'يرجى إدخال اسم المتجر الجديد.' });
+    setErrorMessage("");
+    setStatusMessage("");
+
+    const trimmedStore = storeName.trim();
+    const trimmedOwner = ownerName.trim();
+    const trimmedPhone = phone.trim();
+
+    if (!trimmedStore) {
+      setErrorMessage("يرجى إدخال اسم المتجر.");
+      return;
+    }
+    if (!trimmedOwner) {
+      setErrorMessage("يرجى إدخال اسم مالك المتجر.");
+      return;
+    }
+    if (!trimmedPhone) {
+      setErrorMessage("يرجى إدخال رقم التلفون.");
+      return;
+    }
+    if (password.length < 4) {
+      setErrorMessage("يرجى إدخال كلمة سر لا تقل عن 4 أحرف.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      setErrorMessage("كلمة السر وتأكيد كلمة السر غير متطابقين.");
       return;
     }
 
     setCreatingStore(true);
-    const { data, error } = await supabase
-      .from('stores')
-      .insert({
-        store_name: newStoreName.trim(),
-        slug: buildSlug(newStoreName),
-        city: newStoreCity.trim() || 'صنعاء',
-      })
-      .select('id, store_name, slug, city')
-      .single();
-    setCreatingStore(false);
+    const payload = {
+      store_name: trimmedStore,
+      owner_name: trimmedOwner,
+      phone: trimmedPhone,
+      logo_url: logoPreview || null,
+      slug: buildSlug(trimmedStore),
+      city: city.trim() || "صنعاء",
+    };
 
-    if (error || !data) {
-      setMessage({ type: 'err', text: 'تعذر إنشاء المتجر: ' + (error?.message || '') });
-      return;
-    }
-
-    setNewStoreName('');
-    setShowNewStoreForm(false);
-    setMessage({ type: 'ok', text: `تم إنشاء المتجر "${data.store_name}" وتفعيله كمتجر نشط!` });
-    await refreshStores(data.id);
-  };
-
-  const handleStudioFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setMessage(null);
-    setUploadingImage(true);
     try {
-      const result = await processStudioImage(file);
-      setImageUrl(result.uploadUrl);
-      setMessage({ type: 'ok', text: 'تم تجهيز صورة المنتج من الاستوديو بنجاح.' });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'تعذر تحميل الصورة من الاستوديو';
-      setMessage({ type: 'err', text: msg });
+      const { data, error } = await supabase
+        .from("stores")
+        .insert([payload])
+        .select("id, store_name, owner_name, phone, logo_url, slug, city, plan_id, subscription_status, subscription_expires_at")
+        .single();
+
+      if (error) {
+        const msg = error.message || "تعذر إنشاء المتجر";
+        if (msg.toLowerCase().includes("invalid api key")) {
+          const localRecord: StoreRecord = {
+            id: "local-" + Date.now().toString(36),
+            ...payload,
+          };
+          const updated = [...readLocalStores(), localRecord];
+          writeLocalStores(updated);
+          setStores((prev) => [...prev, localRecord]);
+          setSelectedStoreId(localRecord.id);
+          setStatusMessage("تم حفظ المتجر محلياً بنجاح (حدّث NEXT_PUBLIC_SUPABASE_ANON_KEY للمزامنة السحابية).");
+        } else {
+          setErrorMessage("تعذر إنشاء المتجر: " + msg);
+        }
+      } else if (data) {
+        const created = data as StoreRecord;
+        setStores((prev) => [...prev, created]);
+        setSelectedStoreId(created.id);
+        setStatusMessage("تم إنشاء وتفعيل المتجر بنجاح.");
+      }
+
+      setStoreName("");
+      setOwnerName("");
+      setPhone("");
+      setPassword("");
+      setConfirmPassword("");
+      setLogoPreview("");
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "خطأ غير متوقع";
+      setErrorMessage("تعذر إنشاء المتجر: " + message);
     } finally {
-      setUploadingImage(false);
+      setCreatingStore(false);
     }
   };
 
-  const handleAddProduct = async (e: React.FormEvent) => {
-    if (isProductLimitReached) {
-      e.preventDefault();
-      setMessage({
-        type: "err",
-        text: `وصلت للحد الأقصى للمنتجات (${activePlan.max_products}) في ${activePlan.name_ar}. قم بترقية الباقة لإضافة المزيد.`,
-      });
+  const handleUpdatePlan = async (planId: string) => {
+    if (!selectedStoreId) {
+      setErrorMessage("يرجى اختيار متجر أولاً.");
       return;
     }
-    e.preventDefault();
-    setMessage(null);
-    if (!selectedStoreId || !title.trim() || parsedBase <= 0) {
-      setMessage({ type: 'err', text: 'يرجى اختيار المتجر وإدخال اسم المنتج والسعر الأساسي.' });
-      return;
-    }
-
-    setSaving(true);
-    const { error } = await supabase.from('products').insert({
-      store_id: selectedStoreId,
-      title: title.trim(),
-      category: category.trim() || 'عام',
-      base_price: parsedBase,
-      discount_price: hasValidDiscount ? parsedDiscount : null,
-      stock_qty: Math.max(0, Number(stockQty) || 0),
-      image_url: imageUrl.trim() || null,
-      is_active: isActive,
-    });
-    setSaving(false);
-
-    if (error) {
-      setMessage({ type: 'err', text: 'تعذر إضافة المنتج: ' + error.message });
-      return;
-    }
-
-    setTitle('');
-    setBasePrice('');
-    setDiscountPrice('');
-    setStockQty('15');
-    setImageUrl('');
-    setIsActive(true);
-    setMessage({ type: 'ok', text: 'تم نشر المنتج بنجاح في المتجر!' });
-    await refreshProducts(selectedStoreId);
-    await refreshOrdersForStore(selectedStoreId);
-  };
-
-  
-  const handleChangeSubscriptionPlan = async (planId: string) => {
-      await supabase
-        .from('orders')
-        .update({ commission_status: 'paid', settled_at: new Date().toISOString() })
-        .eq('store_id', selectedStoreId)
-        .neq('commission_status', 'paid')
-        .gt('marketing_commission', 0);
-    if (!selectedStoreId) return;
-      const plan = SUBSCRIPTION_TIERS.find((t) => t.id === planId) || SUBSCRIPTION_TIERS[0];
+    const plan = SUBSCRIPTION_TIERS.find((t) => t.id === planId) || SUBSCRIPTION_TIERS[0];
     setUpdatingPlan(true);
+    setErrorMessage("");
+    setStatusMessage("");
+
     const expiresAt = new Date(Date.now() + plan.duration_days * 86400000).toISOString();
-    const { error } = await supabase
-      .from("stores")
-      .update({
-        plan_id: plan.id,
-        subscription_status: "active",
-        subscription_expires_at: expiresAt,
-      })
-      .eq("id", selectedStoreId);
-    setUpdatingPlan(false);
-    if (error) {
-      setMessage({ type: "err", text: "تعذر تحديث الباقة: " + error.message });
-      return;
+    try {
+      const { error } = await supabase
+        .from("stores")
+        .update({
+          plan_id: plan.id,
+          subscription_status: "active",
+          subscription_expires_at: expiresAt,
+        })
+        .eq("id", selectedStoreId);
+
+      if (error) {
+        if (error.message?.toLowerCase().includes("invalid api key")) {
+          const updatedLocal = readLocalStores().map((s) =>
+            s.id === selectedStoreId
+              ? { ...s, plan_id: plan.id, subscription_status: "active", subscription_expires_at: expiresAt }
+              : s
+          );
+          writeLocalStores(updatedLocal);
+          setStores((prev) =>
+            prev.map((s) =>
+              s.id === selectedStoreId
+                ? { ...s, plan_id: plan.id, subscription_status: "active", subscription_expires_at: expiresAt }
+                : s
+            )
+          );
+          setStatusMessage("تم تفعيل " + plan.name + " محلياً بنجاح.");
+        } else {
+          setErrorMessage("تعذر تحديث الباقة: " + error.message);
+        }
+      } else {
+        setStores((prev) =>
+          prev.map((s) =>
+            s.id === selectedStoreId
+              ? { ...s, plan_id: plan.id, subscription_status: "active", subscription_expires_at: expiresAt }
+              : s
+          )
+        );
+        setStatusMessage("تم تفعيل " + plan.name + " بنجاح.");
+      }
+    } finally {
+      setUpdatingPlan(false);
     }
-    setSelectedPlanId(plan.id);
-    setMessage({ type: "ok", text: `تم تفعيل ${plan.name_ar} (${plan.price_yer.toLocaleString("en-US")} ر.ي).` });
-    await refreshStores(selectedStoreId);
   };
 
-  const handleUpdateOrderStatus = async (orderId: string, nextStatus: string) => {
-    setUpdatingOrderId(orderId);
-    setMessage(null);
-    const { error } = await supabase
-      .from('orders')
-      .update({ status: nextStatus })
-      .eq('id', orderId);
-    setUpdatingOrderId(null);
-
-    if (error) {
-      setMessage({ type: 'err', text: 'تعذر تحديث حالة الطلب: ' + error.message });
-      return;
-    }
-
-    setOrders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, status: nextStatus } : o))
-    );
-    setMessage({
-      type: 'ok',
-      text: `تم تحديث حالة الطلب إلى "${getStatusMeta(nextStatus).label}".`,
-    });
-  };
-
-  const filteredOrders = useMemo(() => {
-    if (statusFilter === 'all') return orders;
-    return orders.filter((o) => o.status === statusFilter);
-  }, [orders, statusFilter]);
+  const activeStore = stores.find((s) => s.id === selectedStoreId) || null;
 
   return (
-    <main dir="rtl" className="min-h-screen bg-[#f4f4f6] pb-16 text-gray-900">
-      <div className="mx-auto max-w-5xl space-y-5 px-4 pt-4">
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white p-4 shadow-xs">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#ff4747] text-base font-black text-white">
-              ب
-            </span>
+    <div dir="rtl" className="min-h-screen bg-slate-50 text-slate-900 p-4 sm:p-6">
+      <div className="max-w-4xl mx-auto space-y-6">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            {activeStore?.logo_url ? (
+              <img
+                src={activeStore.logo_url}
+                alt={activeStore.store_name}
+                className="w-12 h-12 rounded-xl object-cover border border-slate-200"
+              />
+            ) : (
+              <div className="w-12 h-12 rounded-xl bg-rose-600 text-white font-bold flex items-center justify-center text-lg">
+                ب
+              </div>
+            )}
             <div>
-              <h1 className="text-lg font-extrabold text-gray-900 sm:text-xl">
-                لوحة تحكم البائع — سوق باب اليمن
-              </h1>
-              <p className="text-xs text-gray-500">إدارة المتاجر، المنتجات، صور الاستوديو، وحالات الطلبات</p>
+              <h1 className="text-xl font-bold text-slate-900">الانضمام كتاجر ولوحة البائع — سوق باب اليمن</h1>
+              <p className="text-sm text-slate-500">تسجيل متجر جديد، بيانات المالك، شعار المتجر، وإدارة الباقات</p>
             </div>
-{/* بطاقة مستحقات عمولة التسويق 5% عند التجديد */}
+          </div>
 
           <div className="flex items-center gap-2">
-            <Link
-              href="/"
-              className="rounded-full border border-gray-300 bg-gray-50 px-3.5 py-1.5 text-xs font-bold text-gray-800 hover:bg-gray-100"
-            >
+            <Link href="/" className="px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold hover:bg-slate-100">
               واجهة المتجر
             </Link>
-            <Link
-              href="/cart"
-              className="rounded-full bg-[#ff4747] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#e63939]"
-            >
-              السلة
+            <Link href="/marketer" className="px-3.5 py-2 rounded-xl bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700">
+              الانضمام كمسوّق
             </Link>
           </div>
-      </div>
-        </header>
-          {message && (
-            <div className={message.type === "ok" ? "rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs font-bold text-emerald-900 sm:text-sm" : "rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs font-bold text-rose-900 sm:text-sm"}>
-              {message.text}
-            </div>
-          )}
+        </div>
 
-          <section className="space-y-3 rounded-2xl border border-gray-200 bg-white p-4 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="text-xs font-bold text-gray-700">
-              المتجر النشط ({stores.length} متجر)
-            </label>
+        {errorMessage && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-800">
+            {errorMessage}
+          </div>
+        )}
+
+        {statusMessage && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
+            {statusMessage}
+          </div>
+        )}
+
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-sm font-bold text-slate-700">
+              المتاجر المسجلة ({stores.length} متجر)
+            </div>
             <button
               type="button"
-              onClick={() => setShowNewStoreForm((v) => !v)}
-              className="rounded-full bg-gray-900 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-gray-800"
+              onClick={() => setShowCreateForm((v) => !v)}
+              className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800"
             >
-              {showNewStoreForm ? 'إغلاق نموذج المتجر' : '+ إضافة متجر جديد'}
+              {showCreateForm ? "إغلاق نموذج الانضمام" : "فتح نموذج الانضمام كتاجر"}
             </button>
           </div>
 
-          <select
-            value={selectedStoreId}
-            onChange={(e) => setSelectedStoreId(e.target.value)}
-            className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-gray-900"
-          >
-            {stores.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.store_name} {s.city ? `(${s.city})` : ''}
-              </option>
-            ))}
-          </select>
-
-          {showNewStoreForm && (
-            <form
-              onSubmit={handleCreateStore}
-              className="space-y-3 rounded-xl border border-rose-100 bg-rose-50/50 p-3.5"
+          {stores.length > 0 && (
+            <select
+              value={selectedStoreId}
+              onChange={(e) => setSelectedStoreId(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
             >
-              <h2 className="text-sm font-extrabold text-gray-900">إنشاء متجر جديد في المنصة</h2>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <input
-                  type="text"
-                  required
-                  value={newStoreName}
-                  onChange={(e) => setNewStoreName(e.target.value)}
-                  placeholder="اسم المتجر (مثال: القليصي للعسل)"
-                  className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
-                />
-                <input
-                  type="text"
-                  value={newStoreCity}
-                  onChange={(e) => setNewStoreCity(e.target.value)}
-                  placeholder="المدينة (مثال: صنعاء)"
-                  className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
-                />
+              {stores.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.store_name} {s.owner_name ? "— " + s.owner_name : ""} {s.city ? "(" + s.city + ")" : ""}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {showCreateForm && (
+            <form onSubmit={handleCreateStore} className="rounded-2xl border border-rose-100 bg-rose-50/40 p-4 sm:p-5 space-y-4">
+              <h2 className="text-base font-bold text-slate-900">نموذج الانضمام كتاجر</h2>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">اسم المتجر *</label>
+                  <input
+                    type="text"
+                    required
+                    value={storeName}
+                    onChange={(e) => setStoreName(e.target.value)}
+                    placeholder="مثال: القليصي للعسل"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">اسم مالك المتجر *</label>
+                  <input
+                    type="text"
+                    required
+                    value={ownerName}
+                    onChange={(e) => setOwnerName(e.target.value)}
+                    placeholder="الاسم الثلاثي لمالك المتجر"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">رقم التلفون *</label>
+                  <input
+                    type="tel"
+                    required
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="مثال: 7770001425"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">المدينة</label>
+                  <input
+                    type="text"
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    placeholder="صنعاء"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">كلمة السر *</label>
+                  <input
+                    type="password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="أدخل كلمة السر"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">تأكيد كلمة السر *</label>
+                  <input
+                    type="password"
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="أعد إدخال كلمة السر"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
+                  />
+                </div>
               </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">إضافة صورة شعار المتجر</label>
+                <div className="flex flex-wrap items-center gap-4">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleLogoChange}
+                    className="block w-full sm:w-auto text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-rose-600 file:text-white hover:file:bg-rose-700"
+                  />
+                  {logoPreview && (
+                    <img
+                      src={logoPreview}
+                      alt="معاينة شعار المتجر"
+                      className="w-14 h-14 rounded-xl object-cover border border-slate-300 bg-white"
+                    />
+                  )}
+                </div>
+              </div>
+
               <button
                 type="submit"
                 disabled={creatingStore}
-                className="rounded-xl bg-[#ff4747] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#e01e3c] disabled:opacity-50"
+                className="px-5 py-2.5 rounded-xl bg-rose-600 text-white text-sm font-bold hover:bg-rose-700 disabled:opacity-60"
               >
-                {creatingStore ? 'جاري إنشاء المتجر...' : 'حفظ وتفعيل المتجر'}
+                {creatingStore ? "جاري الحفظ..." : "حفظ وتفعيل المتجر"}
               </button>
             </form>
           )}
-        </section>
+        </div>
 
-        <section className="space-y-4 rounded-2xl border border-gray-200 bg-white p-4 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-extrabold text-gray-900">
-                طلبات المتجر ({filteredOrders.length})
-              </h2>
-              <p className="text-xs text-gray-500">تتبع الطلبات وتحديث حالتها ومراسلة العميل عبر واتساب</p>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => setStatusFilter('all')}
-                className={`rounded-full px-3 py-1 text-xs font-bold ${
-                  statusFilter === 'all'
-                    ? 'bg-gray-900 text-white'
-                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                }`}
-              >
-                الكل ({orders.length})
-              </button>
-              {ORDER_STATUSES.map((st) => (
+        {activeStore && (
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+            <h2 className="text-base font-bold text-slate-900">باقات الاشتراك للمتجر: {activeStore.store_name}</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {SUBSCRIPTION_TIERS.map((tier) => (
                 <button
-                  key={st.value}
+                  key={tier.id}
                   type="button"
-                  onClick={() => setStatusFilter(st.value)}
-                  className={`rounded-full px-3 py-1 text-xs font-bold ${
-                    statusFilter === st.value
-                      ? 'bg-[#ff4747] text-white'
-                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                  }`}
+                  disabled={updatingPlan}
+                  onClick={() => handleUpdatePlan(tier.id)}
+                  className="p-4 rounded-xl border border-slate-200 hover:border-rose-500 text-right transition"
                 >
-                  {st.label}
+                  <div className="font-bold text-sm text-slate-900">{tier.name}</div>
+                  <div className="text-xs text-rose-700 font-semibold mt-1">{tier.label}</div>
                 </button>
               ))}
             </div>
           </div>
-
-          {filteredOrders.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-gray-200 bg-gray-50 p-6 text-center text-xs font-semibold text-gray-500">
-              لا توجد طلبات مسجلة لهذا المتجر ضمن الحالة المختارة حالياً.
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {filteredOrders.map((order) => {
-                const meta = getStatusMeta(order.status);
-                const storeSubtotal = order.items.reduce(
-                  (sum, it) => sum + Number(it.unit_price) * Number(it.quantity),
-                  0
-                );
-                const whatsappHref = buildVendorCustomerWhatsAppUrl(
-                  order,
-                  activeStoreName,
-                  storeSubtotal
-                );
-
-                return (
-                  <div
-                    key={order.id}
-                    className="space-y-3 rounded-xl border border-gray-200 bg-gray-50/60 p-3.5"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-extrabold text-gray-900">
-                            {order.customer_name}
-                          </span>
-                          <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${meta.badgeClass}`}>
-                            {meta.label}
-                          </span>
-                        </div>
-                        <p className="mt-0.5 text-xs text-gray-600">
-                          الهاتف: {order.customer_phone} — العنوان: {order.customer_address}
-                        </p>
-                      </div>
-
-                      <div className="text-left">
-                        <p className="text-sm font-black text-[#ff2e4d]">
-                          {(storeSubtotal || Number(order.total_amount)).toLocaleString('en-US')} ر.ي
-                        </p>
-                        <p className="text-[11px] text-gray-500">
-                          {new Date(order.created_at).toLocaleDateString('ar-YE')}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="divide-y divide-gray-200/70 rounded-lg bg-white px-3 py-1 text-xs">
-                      {order.items.map((item) => (
-                        <div key={item.id} className="flex items-center justify-between py-1.5">
-                          <span className="font-semibold text-gray-800">
-                            {item.title_snapshot} × {item.quantity}
-                          </span>
-                          <span className="font-bold text-gray-700">
-                            {(Number(item.unit_price) * Number(item.quantity)).toLocaleString('en-US')} ر.ي
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-bold text-gray-700">تحديث الحالة:</span>
-                        {ORDER_STATUSES.map((st) => {
-                          const isCurrent = order.status === st.value;
-                          return (
-                            <button
-                              key={st.value}
-                              type="button"
-                              disabled={isCurrent || updatingOrderId === order.id}
-                              onClick={() => handleUpdateOrderStatus(order.id, st.value)}
-                              className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
-                                isCurrent
-                                  ? 'cursor-default bg-gray-900 text-white'
-                                  : 'border border-gray-300 bg-white text-gray-800 hover:bg-gray-100 disabled:opacity-50'
-                              }`}
-                            >
-                              {st.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <a
-                        href={whatsappHref}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="rounded-lg bg-[#25D366] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-[#1ebe5d]"
-                      >
-                        مراسلة العميل واتساب
-                      </a>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-          <section className="space-y-4 rounded-2xl border border-gray-200 bg-white p-4 shadow-xs lg:col-span-2">
-            <form onSubmit={handleAddProduct} className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-extrabold text-gray-900">إضافة منتج جديد</h2>
-                {discountPercentage !== null && (
-                  <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-black text-[#ff2e4d]">
-                    خصم {discountPercentage}%
-                  </span>
-                )}
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-gray-700">اسم المنتج</label>
-                <input
-                  type="text"
-                  required
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="مثال: عسل سدر يمني فاخر 1 كجم"
-                  className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-gray-700">التصنيف</label>
-                  <input
-                    type="text"
-                    list="category-options"
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    placeholder="اختر أو اكتب تصنيفاً"
-                    className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
-                  />
-                  <datalist id="category-options">
-                    {SUGGESTED_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat} />
-                    ))}
-                  </datalist>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-gray-700">الكمية المتوفرة</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={stockQty}
-                    onChange={(e) => setStockQty(e.target.value)}
-                    className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-gray-700">السعر الأساسي (ر.ي)</label>
-                  <input
-                    type="number"
-                    required
-                    min="1"
-                    step="any"
-                    value={basePrice}
-                    onChange={(e) => setBasePrice(e.target.value)}
-                    placeholder="مثال: 45000"
-                    className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-gray-700">سعر الخصم (اختياري)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    step="any"
-                    value={discountPrice}
-                    onChange={(e) => setDiscountPrice(e.target.value)}
-                    placeholder="مثال: 39000"
-                    className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-2.5 rounded-xl border border-dashed border-gray-300 bg-gray-50 p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-extrabold text-gray-800">صورة المنتج من الاستوديو</span>
-                  <label className="cursor-pointer rounded-full bg-gray-900 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-gray-800">
-                    {uploadingImage ? 'جاري التجهيز...' : 'اختيار من الاستوديو'}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleStudioFileChange}
-                      disabled={uploadingImage}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-
-                <input
-                  type="text"
-                  value={imageUrl}
-                  onChange={(e) => setImageUrl(e.target.value)}
-                  placeholder="أو الصق رابط صورة مباشر https://..."
-                  className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-xs text-gray-900"
-                />
-
-                {imageUrl && (
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-[11px] font-semibold text-emerald-700">الصورة جاهزة للمعاينة والنشر</span>
-                    <button
-                      type="button"
-                      onClick={() => setImageUrl('')}
-                      className="text-xs font-bold text-[#ff2e4d] hover:underline"
-                    >
-                      إزالة الصورة
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <label className="flex items-center gap-2 text-xs font-bold text-gray-800">
-                <input
-                  type="checkbox"
-                  checked={isActive}
-                  onChange={(e) => setIsActive(e.target.checked)}
-                  className="h-4 w-4 accent-[#ff4747]"
-                />
-                نشر المنتج مباشرة في واجهة المتجر بعد الحفظ
-              </label>
-
-              <button
-                type="submit"
-                disabled={saving || uploadingImage}
-                className="w-full rounded-xl bg-[#ff4747] py-3 text-sm font-extrabold text-white shadow-xs hover:bg-[#e01e3c] disabled:opacity-50"
-              >
-                {saving ? 'جاري نشر المنتج...' : 'نشر المنتج في المتجر'}
-              </button>
-            </form>
-          </section>
-
-          <aside className="space-y-3 rounded-2xl border border-gray-200 bg-white p-4 shadow-xs">
-            <h2 className="text-sm font-extrabold text-gray-900">معاينة بطاقة المنتج</h2>
-            <p className="text-[11px] text-gray-500">هكذا سيظهر المنتج للمتسوقين في الواجهة</p>
-
-            <div className="rounded-xl border border-gray-200 bg-white p-3 shadow-xs">
-              {imageUrl ? (
-                <img
-                  src={imageUrl}
-                  alt={title || 'معاينة المنتج'}
-                  className="mb-2.5 h-36 w-full rounded-lg object-cover"
-                />
-              ) : (
-                <div className="mb-2.5 flex h-36 w-full items-center justify-center rounded-lg bg-gray-100 px-2 text-center text-xs font-bold text-gray-500">
-                  اختر صورة من الاستوديو للمعاينة
-                </div>
-              )}
-
-              <p className="text-[11px] font-semibold text-gray-500">{activeStoreName}</p>
-              <p className="mt-0.5 line-clamp-2 text-sm font-bold text-gray-900">
-                {title.trim() || 'اسم المنتج سيظهر هنا'}
-              </p>
-
-              <div className="mt-2 flex items-baseline gap-1.5">
-                <span className="text-base font-black text-[#ff2e4d]">
-                  {effectivePreviewPrice > 0 ? `${effectivePreviewPrice.toLocaleString('en-US')} ر.ي` : '0 ر.ي'}
-                </span>
-                {hasValidDiscount && (
-                  <>
-                    <span className="text-xs text-gray-400 line-through">
-                      {parsedBase.toLocaleString('en-US')}
-                    </span>
-                    <span className="rounded bg-rose-100 px-1 py-0.5 text-[10px] font-bold text-[#ff2e4d]">
-                      -{discountPercentage}%
-                    </span>
-                  </>
-                )}
-              </div>
-
-              <div className="mt-3 rounded-lg bg-[#ff2e4d] py-1.5 text-center text-xs font-bold text-white">
-                أضف للسلة
-              </div>
-            </div>
-          </aside>
-        </div>
-
-        <section className="rounded-2xl border border-gray-200 bg-white p-4 shadow-xs">
-          <h2 className="mb-3 font-extrabold text-gray-900">منتجات المتجر ({products.length})</h2>
-          <div className="divide-y divide-gray-100">
-            {products.map((p) => (
-              <div key={p.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
-                <div className="flex items-center gap-3">
-                  {p.image_url ? (
-                    <img
-                      src={p.image_url}
-                      alt={p.title}
-                      className="h-12 w-12 rounded-lg border border-gray-200 object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-gray-100 text-[10px] font-bold text-gray-500">
-                      بدون صورة
-                    </div>
-                  )}
-                  <div>
-                    <p className="font-bold text-gray-900">{p.title}</p>
-                    <p className="text-xs text-gray-500">
-                      {p.category || 'عام'} • المخزون: {p.stock_qty} •{' '}
-                      {p.is_active ? 'نشط' : 'مخفي'}
-                    </p>
-                  </div>
-                </div>
-                <span className="font-extrabold text-[#ff2e4d]">
-                  {(p.discount_price ?? p.base_price).toLocaleString('en-US')} ر.ي
-                </span>
-              </div>
-            ))}
-          </div>
-        </section>
-        <CommissionsPanel role="admin" />
-
+        )}
       </div>
-    </main>
+    </div>
   );
 }
