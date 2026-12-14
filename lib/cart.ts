@@ -85,3 +85,39 @@ export function groupCartByStore(items: CartItem[]) {
   }
   return Array.from(map.values());
 }
+
+export const MARKETING_COMMISSION_RATE = 0.05;
+const REFERRAL_STORAGE_KEY = 'bab_al_yaman_ref_code';
+
+export function setReferralCode(code: string): void {
+  if (typeof window === 'undefined') return;
+  const clean = code.trim();
+  if (clean) {
+    window.localStorage.setItem(REFERRAL_STORAGE_KEY, clean);
+  }
+}
+
+export function getReferralCode(): string | null {
+  if (typeof window === 'undefined') return null;
+  return window.localStorage.getItem(REFERRAL_STORAGE_KEY);
+}
+
+export function getCartSubtotal(items: CartItem[]): number {
+  return items.reduce(
+    (sum, item) => sum + getEffectivePrice(item) * item.quantity,
+    0
+  );
+}
+
+export function calculateMarketingCommission(
+  items: CartItem[],
+  rate: number = MARKETING_COMMISSION_RATE
+): { subtotal: number; commissionAmount: number; referralCode: string | null } {
+  const subtotal = getCartSubtotal(items);
+  const commissionAmount = Number((subtotal * rate).toFixed(2));
+  return {
+    subtotal,
+    commissionAmount,
+    referralCode: getReferralCode(),
+  };
+}

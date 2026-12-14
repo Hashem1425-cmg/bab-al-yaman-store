@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
+import { setReferralCode } from '@/lib/cart';
+import { buildOrderReferralPayload } from '@/lib/referral';
 import {
   CartItem,
   clearCart,
@@ -75,7 +77,9 @@ export default function CartPage() {
   const [confirmedSummary, setConfirmedSummary] = useState<ConfirmedOrderSummary | null>(null);
 
   const syncCart = () => {
-    setItems(getCart());
+    const refCode = new URLSearchParams(window.location.search).get('ref');
+      if (refCode) setReferralCode(refCode);
+      setItems(getCart());
   };
 
   useEffect(() => {
@@ -179,7 +183,8 @@ export default function CartPage() {
     setSubmitting(true);
     const { data: orderData, error: orderError } = await supabase
       .from('orders')
-      .insert({
+        .insert({
+          ...buildOrderReferralPayload(items),
         customer_name: customerName.trim(),
         customer_phone: customerPhone.trim(),
         customer_address: customerAddress.trim(),
