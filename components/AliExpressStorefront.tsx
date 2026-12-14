@@ -1,9 +1,11 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import Link from 'next/link';
 import { addToCart, getEffectivePrice } from '@/lib/cart';
 import { CatalogProduct } from '@/components/StoreCatalog';
+import { useRouter } from 'next/navigation';
+import { buildProductReferralUrl, captureVisitorReferralFromUrl, copyTextToClipboard, getOwnMarketerCode } from '@/lib/referral';
 
 const COUPONS = [
   { id: 'c1', code: 'YEMEN50', discount: 'خصم 500 ر.ي', minOrder: 'على الطلبات فوق 5,000 ر.ي' },
@@ -16,6 +18,23 @@ export default function AliExpressStorefront({ products }: { products: CatalogPr
   const [selectedCategory, setSelectedCategory] = useState('الكل');
   const [selectedStore, setSelectedStore] = useState('الكل');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const router = useRouter();
+  const [copiedPromoId, setCopiedPromoId] = useState<string | null>(null);
+  useEffect(() => { captureVisitorReferralFromUrl(); }, []);
+  const handleMarketItem = async (productId: string | number) => {
+    const code = getOwnMarketerCode();
+    if (!code) {
+      router.push('/marketer');
+      return;
+    }
+    const url = buildProductReferralUrl(String(productId), code);
+    const ok = await copyTextToClipboard(url);
+    if (ok) {
+      const key = String(productId);
+      setCopiedPromoId(key);
+      setTimeout(() => setCopiedPromoId((prev) => (prev === key ? null : prev)), 1800);
+    }
+  };
   const [addedId, setAddedId] = useState<string | null>(null);
 
   const categories = useMemo(() => {
@@ -329,8 +348,15 @@ export default function AliExpressStorefront({ products }: { products: CatalogPr
                       </div>
                     )}
 
-                    <Link
-                      href={`/products/${product.id}`}
+                    <button
+                    type="button"
+                    onClick={() => handleMarketItem(product.id)}
+                    className="rounded-lg border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
+                  >
+                    {copiedPromoId === String(product.id) ? '✓ نُسخ' : 'سوّق للمنتج'}
+                  </button>
+                  <Link
+                    href={`/products/${product.id}`}
                       className="line-clamp-2 text-sm font-bold text-gray-900 hover:text-[#ff2e4d]"
                     >
                       {product.title}

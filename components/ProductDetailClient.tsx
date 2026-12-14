@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { addToCart, getEffectivePrice, updateCartQty } from '@/lib/cart';
+import { captureVisitorReferralFromUrl } from '@/lib/referral';
 
 export interface ProductDetailData {
   id: string;
@@ -42,6 +43,7 @@ export default function ProductDetailClient({
   product: initialProduct = null,
   productId,
 }: ProductDetailClientProps) {
+  useEffect(() => { captureVisitorReferralFromUrl(); }, []);
   const [product, setProduct] = useState<ProductDetailData | null>(initialProduct);
   const [loading, setLoading] = useState(!initialProduct && Boolean(productId));
   const [qty, setQty] = useState(1);

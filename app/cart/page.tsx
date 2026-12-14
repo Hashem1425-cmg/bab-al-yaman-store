@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { setReferralCode } from '@/lib/cart';
-import { buildOrderReferralPayload } from '@/lib/referral';
+import { buildOrderReferralPayload, captureVisitorReferralFromUrl } from '@/lib/referral';
 import {
   CartItem,
   clearCart,
@@ -64,6 +64,7 @@ function buildWhatsAppOrderUrl(summary: ConfirmedOrderSummary) {
 }
 
 export default function CartPage() {
+  useEffect(() => { captureVisitorReferralFromUrl(); }, []);
   const [items, setItems] = useState<CartItem[]>([]);
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<PromoRule | null>(null);

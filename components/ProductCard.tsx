@@ -1,16 +1,35 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { addToCart, getEffectivePrice, ProductItem } from '@/lib/cart';
+import { useRouter } from 'next/navigation';
+import { buildProductReferralUrl, captureVisitorReferralFromUrl, copyTextToClipboard, getOwnMarketerCode } from '@/lib/referral';
 
 export default function ProductCard({ product }: { product: ProductItem }) {
+  const router = useRouter();
   const [added, setAdded] = useState(false);
+  const [copiedPromo, setCopiedPromo] = useState(false);
+  useEffect(() => { captureVisitorReferralFromUrl(); }, []);
   const price = getEffectivePrice(product);
   const hasDiscount =
     product.discount_price !== null &&
     product.discount_price > 0 &&
     product.discount_price < product.base_price;
+
+  const handleMarketProduct = async () => {
+    const code = getOwnMarketerCode();
+    if (!code) {
+      router.push('/marketer');
+      return;
+    }
+    const url = buildProductReferralUrl(String(product.id), code);
+    const ok = await copyTextToClipboard(url);
+    if (ok) {
+      setCopiedPromo(true);
+      setTimeout(() => setCopiedPromo(false), 1800);
+    }
+  };
 
   const handleAdd = () => {
     addToCart(product, 1);
@@ -27,6 +46,13 @@ export default function ProductCard({ product }: { product: ProductItem }) {
           </span>
         </div>
 
+        <button
+          type="button"
+          onClick={handleMarketProduct}
+          className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
+        >
+          {copiedPromo ? '✓ نُسخ' : 'سوّق للمنتج'}
+        </button>
         <Link
           href={`/products/${product.id}`}
           className="block text-base font-bold text-gray-900 hover:text-emerald-700"
