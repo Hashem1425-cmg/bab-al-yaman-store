@@ -1,3 +1,4 @@
+import { hasActiveSubscription, isApprovedByAdmin } from "@/lib/subscription";
 "use client";
 
 import React, { useEffect, useState } from "react";
@@ -15,12 +16,14 @@ interface StoreRecord {
   plan_id?: string | null;
   subscription_status?: string | null;
   subscription_expires_at?: string | null;
+  approval_status?: string | null;
+  is_approved?: boolean | null;
 }
 
 const SUBSCRIPTION_TIERS = [
-  { id: "starter", name: "باقة الانطلاقة", duration_days: 30, label: "15,000 ر.ي / شهر" },
-  { id: "business", name: "باقة الأعمال", duration_days: 180, label: "60,000 ر.ي / 6 أشهر" },
-  { id: "enterprise", name: "باقة كبار التجار", duration_days: 365, label: "120,000 ر.ي / سنة" },
+  { id: "starter", name: "باقة الانطلاقة", duration_days: 30, label: "5000 ر.ي / شهر" },
+  { id: "business", name: "باقة الأعمال", duration_days: 180, label: "25000 ر.ي / 6 أشهر" },
+  { id: "enterprise", name: "باقة كبار التجار", duration_days: 365, label: "50000 ر.ي / سنة" },
 ];
 
 const LOCAL_STORES_KEY = "bab_alyaman_local_stores_v1";
@@ -61,6 +64,7 @@ export default function VendorPage() {
   const [phone, setPhone] = useState<string>("");
   const [password, setPassword] = useState<string>("");
   const [confirmPassword, setConfirmPassword] = useState<string>("");
+  const [selectedPlanId, setSelectedPlanId] = useState<string>("");
   const [logoPreview, setLogoPreview] = useState<string>("");
   const [city, setCity] = useState<string>("صنعاء");
 
@@ -145,8 +149,14 @@ export default function VendorPage() {
       setErrorMessage("كلمة السر وتأكيد كلمة السر غير متطابقين.");
       return;
     }
+    const chosenPlan = SUBSCRIPTION_TIERS.find((t) => t.id === selectedPlanId);
+    if (!chosenPlan) {
+      setErrorMessage("يرجى اختيار إحدى الباقات داخل نموذج الانضمام كتاجر.");
+      return;
+    }
 
     setCreatingStore(true);
+    const expiresAt = new Date(Date.now() + chosenPlan.duration_days * 86400000).toISOString();
     const payload = {
       store_name: trimmedStore,
       owner_name: trimmedOwner,
@@ -154,6 +164,11 @@ export default function VendorPage() {
       logo_url: logoPreview || null,
       slug: buildSlug(trimmedStore),
       city: city.trim() || "صنعاء",
+      plan_id: chosenPlan.id,
+      subscription_status: "pending_approval",
+      subscription_expires_at: expiresAt,
+      approval_status: "pending",
+      is_approved: false,
     };
 
     try {
@@ -182,7 +197,7 @@ export default function VendorPage() {
         const created = data as StoreRecord;
         setStores((prev) => [...prev, created]);
         setSelectedStoreId(created.id);
-        setStatusMessage("تم إنشاء وتفعيل المتجر بنجاح.");
+        setStatusMessage("تم تسجيل المتجر وربط الباقة وهو بانتظار موافقة المدير.");
       }
 
       setStoreName("");
@@ -190,6 +205,7 @@ export default function VendorPage() {
       setPhone("");
       setPassword("");
       setConfirmPassword("");
+      setSelectedPlanId("");
       setLogoPreview("");
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "خطأ غير متوقع";
@@ -215,7 +231,9 @@ export default function VendorPage() {
         .from("stores")
         .update({
           plan_id: plan.id,
-          subscription_status: "active",
+          subscription_status: "pending_approval",
+          approval_status: "pending",
+          is_approved: false,
           subscription_expires_at: expiresAt,
         })
         .eq("id", selectedStoreId);
@@ -224,14 +242,20 @@ export default function VendorPage() {
         if (error.message?.toLowerCase().includes("invalid api key")) {
           const updatedLocal = readLocalStores().map((s) =>
             s.id === selectedStoreId
-              ? { ...s, plan_id: plan.id, subscription_status: "active", subscription_expires_at: expiresAt }
+              ? { ...s, plan_id: plan.id,
+          subscription_status: "pending_approval",
+          approval_status: "pending",
+          is_approved: false, subscription_expires_at: expiresAt }
               : s
           );
           writeLocalStores(updatedLocal);
           setStores((prev) =>
             prev.map((s) =>
               s.id === selectedStoreId
-                ? { ...s, plan_id: plan.id, subscription_status: "active", subscription_expires_at: expiresAt }
+                ? { ...s, plan_id: plan.id,
+          subscription_status: "pending_approval",
+          approval_status: "pending",
+          is_approved: false, subscription_expires_at: expiresAt }
                 : s
             )
           );
@@ -243,7 +267,10 @@ export default function VendorPage() {
         setStores((prev) =>
           prev.map((s) =>
             s.id === selectedStoreId
-              ? { ...s, plan_id: plan.id, subscription_status: "active", subscription_expires_at: expiresAt }
+              ? { ...s, plan_id: plan.id,
+          subscription_status: "pending_approval",
+          approval_status: "pending",
+          is_approved: false, subscription_expires_at: expiresAt }
               : s
           )
         );
@@ -421,6 +448,37 @@ export default function VendorPage() {
                       className="w-14 h-14 rounded-xl object-cover border border-slate-300 bg-white"
                     />
                   )}
+                </div>
+              </div>
+
+              
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">اختر باقة الاشتراك *</label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {SUBSCRIPTION_TIERS.map((tier, idx) => {
+                    const checked = selectedPlanId === tier.id;
+                    return (
+                      <label
+                        key={tier.id}
+                        className={`p-3.5 rounded-xl border cursor-pointer transition flex flex-col justify-between ${
+                          checked ? "border-rose-600 bg-rose-50" : "border-slate-200 bg-white hover:border-rose-300"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-sm text-slate-900">{tier.name}</span>
+                          <input
+                            type="radio"
+                            name="vendorPlan"
+                            value={tier.id}
+                            required={idx === 0}
+                            checked={checked}
+                            onChange={() => setSelectedPlanId(tier.id)}
+                          />
+                        </div>
+                        <span className="text-xs text-rose-700 font-semibold mt-1">{tier.label}</span>
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
 
