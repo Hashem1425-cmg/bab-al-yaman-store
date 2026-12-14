@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { processStudioImage } from '@/lib/product-image';
+import CommissionsPanel from '@/components/CommissionsPanel';
 
 interface StoreRow {
   id: string;
@@ -886,6 +887,8 @@ export default function VendorDashboardPage() {
             ))}
           </div>
         </section>
+        <CommissionsPanel role="admin" />
+
       </div>
     </main>
   );
