@@ -1,5 +1,6 @@
 'use client';
 
+import { getVendorPendingCommission, type CommissionOrderLike } from '@/lib/commissions';
 const SUBSCRIPTION_TIERS = [
   { id: "starter", name_ar: "باقة الانطلاقة", price_yer: 5000, duration_days: 30, max_products: 20 },
   { id: "business", name_ar: "باقة الأعمال", price_yer: 25000, duration_days: 180, max_products: 100 },
@@ -144,6 +145,13 @@ export default function VendorDashboardPage() {
     const pid = (activeStore as { plan_id?: string | null } | null)?.plan_id || "starter";
     return SUBSCRIPTION_TIERS.find((t) => t.id === pid) || SUBSCRIPTION_TIERS[0];
   }, [activeStore]);
+  const vendorCommissionSummary = useMemo(() => {
+    const storeOrders = (typeof orders !== "undefined" ? orders : []) as CommissionOrderLike[];
+    const filtered = selectedStoreId
+      ? storeOrders.filter((o) => !o.store_id || o.store_id === selectedStoreId)
+      : storeOrders;
+    return getVendorPendingCommission(filtered);
+  }, [orders, selectedStoreId]);
   const isProductLimitReached =
     typeof activePlan.max_products === "number" && products.length >= activePlan.max_products;
 
@@ -196,7 +204,7 @@ export default function VendorDashboardPage() {
     const orderIds = Array.from(new Set(storeItems.map((i) => i.order_id)));
     const { data: ordersData } = await supabase
       .from('orders')
-      .select('id, customer_name, customer_phone, customer_address, total_amount, status, created_at')
+      .select('id, store_id, customer_name, customer_phone, customer_address, total_amount, status, created_at, referral_code, marketing_commission, commission_status')
       .in('id', orderIds)
       .order('created_at', { ascending: false });
 
@@ -256,7 +264,7 @@ export default function VendorDashboardPage() {
       const orderIds = Array.from(new Set(storeItems.map((i) => i.order_id)));
       const { data: ordersData } = await supabase
         .from('orders')
-        .select('id, customer_name, customer_phone, customer_address, total_amount, status, created_at')
+        .select('id, store_id, customer_name, customer_phone, customer_address, total_amount, status, created_at, referral_code, marketing_commission, commission_status')
         .in('id', orderIds)
         .order('created_at', { ascending: false });
       if (cancelled) return;
@@ -369,8 +377,14 @@ export default function VendorDashboardPage() {
 
   
   const handleChangeSubscriptionPlan = async (planId: string) => {
+      await supabase
+        .from('orders')
+        .update({ commission_status: 'paid', settled_at: new Date().toISOString() })
+        .eq('store_id', selectedStoreId)
+        .neq('commission_status', 'paid')
+        .gt('marketing_commission', 0);
     if (!selectedStoreId) return;
-    const plan = SUBSCRIPTION_TIERS.find((t) => t.id === planId) || SUBSCRIPTION_TIERS[0];
+      const plan = SUBSCRIPTION_TIERS.find((t) => t.id === planId) || SUBSCRIPTION_TIERS[0];
     setUpdatingPlan(true);
     const expiresAt = new Date(Date.now() + plan.duration_days * 86400000).toISOString();
     const { error } = await supabase
@@ -433,7 +447,7 @@ export default function VendorDashboardPage() {
               </h1>
               <p className="text-xs text-gray-500">إدارة المتاجر، المنتجات، صور الاستوديو، وحالات الطلبات</p>
             </div>
-          </div>
+{/* بطاقة مستحقات عمولة التسويق 5% عند التجديد */}
 
           <div className="flex items-center gap-2">
             <Link
@@ -449,21 +463,15 @@ export default function VendorDashboardPage() {
               السلة
             </Link>
           </div>
+      </div>
         </header>
+          {message && (
+            <div className={message.type === "ok" ? "rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs font-bold text-emerald-900 sm:text-sm" : "rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs font-bold text-rose-900 sm:text-sm"}>
+              {message.text}
+            </div>
+          )}
 
-        {message && (
-          <div
-            className={`rounded-xl border p-3.5 text-xs font-bold sm:text-sm ${
-              message.type === 'ok'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                : 'border-rose-200 bg-rose-50 text-rose-900'
-            }`}
-          >
-            {message.text}
-          </div>
-        )}
-
-        <section className="space-y-3 rounded-2xl border border-gray-200 bg-white p-4 shadow-xs">
+          <section className="space-y-3 rounded-2xl border border-gray-200 bg-white p-4 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="text-xs font-bold text-gray-700">
               المتجر النشط ({stores.length} متجر)
