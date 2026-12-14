@@ -293,7 +293,7 @@ export default function MarketerPage() {
         )}
 
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-          <CommissionsPanel role="marketer" referralCode={referralCode || undefined} />
+          <CommissionsPanel key={referralCode || "default"} role="marketer" />
         </div>
       </div>
     </div>
